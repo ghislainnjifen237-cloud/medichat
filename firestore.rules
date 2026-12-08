@@ -1,0 +1,108 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Utilitaires communs : authentification et rôle stocké dans users/{uid}.
+    function estAuthentifie() {
+      return request.auth != null;
+    }
+
+    function roleUtilisateur() {
+      return estAuthentifie()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : null;
+    }
+
+    function estAdmin() {
+      return roleUtilisateur() == 'ADMIN';
+    }
+
+    function estPersonnel() {
+      return estAdmin()
+        || roleUtilisateur() == 'SECRETAIRE'
+        || roleUtilisateur() == 'MEDECIN';
+    }
+
+    // Profils utilisateurs : chacun peut lire/modifier son propre profil,
+    // l'administrateur peut lire et gérer tous les profils.
+    match /users/{userId} {
+      allow read: if estAuthentifie() && (request.auth.uid == userId || estPersonnel());
+      allow create: if estAuthentifie() && request.auth.uid == userId;
+      allow update: if estAuthentifie()
+        && (request.auth.uid == userId || estAdmin())
+        && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || estAdmin());
+      allow delete: if estAdmin();
+    }
+
+    // Créneaux : consultation authentifiée, modification réservée au personnel.
+    match /creneaux/{creneauId} {
+      allow read: if estAuthentifie();
+      allow create, update, delete: if estPersonnel();
+    }
+
+    // Rendez-vous : le patient peut consulter/créer les siens.
+    match /appointments/{appointmentId} {
+      allow read: if estAuthentifie()
+        && (resource.data.patientId == request.auth.uid
+          || resource.data.medecinId == request.auth.uid
+          || estPersonnel());
+
+      allow create: if estAuthentifie()
+        && request.resource.data.patientId == request.auth.uid;
+
+      allow update: if estAuthentifie()
+        && (resource.data.patientId == request.auth.uid
+          || resource.data.medecinId == request.auth.uid
+          || estPersonnel());
+
+      allow delete: if estAdmin()
+        || (estAuthentifie() && resource.data.patientId == request.auth.uid);
+    }
+
+    // Files d'attente : lecture pour les utilisateurs authentifiés,
+    // écriture réservée aux secrétaires, médecins et administrateurs.
+    match /queues/{queueId} {
+      allow read: if estAuthentifie();
+      allow create, update, delete: if estPersonnel();
+
+      match /tickets/{ticketId} {
+        allow read: if estAuthentifie();
+        allow create, update, delete: if estPersonnel();
+      }
+    }
+
+    // Conversations : seuls les participants peuvent lire ou écrire.
+    match /conversations/{conversationId} {
+      allow read: if estAuthentifie()
+        && request.auth.uid in resource.data.participants;
+
+      allow create: if estAuthentifie()
+        && request.auth.uid in request.resource.data.participants;
+
+      allow update: if estAuthentifie()
+        && request.auth.uid in resource.data.participants;
+
+      allow delete: if estAdmin();
+
+      match /messages/{messageId} {
+        allow read: if estAuthentifie()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+
+        allow create: if estAuthentifie()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && request.resource.data.expediteurId == request.auth.uid;
+
+        allow update: if estAuthentifie()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+
+        allow delete: if estAdmin();
+      }
+    }
+
+    // Règle de refus explicite par défaut pour toute autre collection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
