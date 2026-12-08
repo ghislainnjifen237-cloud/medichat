@@ -18,6 +18,9 @@ export const useQueueStore = defineStore('queue', () => {
 
   function observer(queueId) {
     nettoyerListeners()
+    queue.value = null
+    tickets.value = []
+    erreur.value = ''
 
     unsubscribeQueue = observerQueue(
       queueId,

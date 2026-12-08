@@ -15,31 +15,47 @@ export const useAuthStore = defineStore('auth', () => {
   const chargement = ref(false)
   const erreur = ref('')
   let unsubscribeAuth = null
+  let sessionPromise = null
+  let premiereSessionResolue = false
+  let versionSession = 0
 
-  // Ouvre l'observateur Firebase Authentication une seule fois dans l'application.
+  // Attend la première restauration Firebase avant de laisser le routeur décider des accès.
   function initialiserSession() {
-    if (unsubscribeAuth) return unsubscribeAuth
+    if (sessionPromise) return sessionPromise
 
-    unsubscribeAuth = observerUtilisateur(async (user) => {
-      firebaseUser.value = user
+    sessionPromise = new Promise((resolve) => {
+      unsubscribeAuth = observerUtilisateur(async (user) => {
+        const version = ++versionSession
+        firebaseUser.value = user
+        profil.value = null
+        erreur.value = ''
+        chargement.value = Boolean(user)
 
-      if (user) {
-        chargement.value = true
         try {
-          profil.value = await obtenirProfilUtilisateur(user.uid)
+          if (user) {
+            const profilCharge = await obtenirProfilUtilisateur(user.uid)
+            if (version === versionSession) profil.value = profilCharge
+          }
         } catch (error) {
           erreur.value = error.message
         } finally {
           chargement.value = false
+          if (!premiereSessionResolue) {
+            premiereSessionResolue = true
+            resolve()
+          }
         }
-      } else {
-        profil.value = null
-      }
-    }, (error) => {
-      erreur.value = error.message
+      }, (error) => {
+        erreur.value = error.message
+        chargement.value = false
+        if (!premiereSessionResolue) {
+          premiereSessionResolue = true
+          resolve()
+        }
+      })
     })
 
-    return unsubscribeAuth
+    return sessionPromise
   }
 
   async function inscrire(payload) {
@@ -64,6 +80,7 @@ export const useAuthStore = defineStore('auth', () => {
       const credential = await connecterUtilisateur(email, motDePasse)
       firebaseUser.value = credential.user
       profil.value = await obtenirProfilUtilisateur(credential.user.uid)
+      if (!profil.value) throw new Error('Votre compte ne possède pas encore de profil médical. Contactez l’administrateur.')
       return credential.user
     } catch (error) {
       erreur.value = error.message
@@ -77,6 +94,7 @@ export const useAuthStore = defineStore('auth', () => {
     await deconnecterUtilisateur()
     firebaseUser.value = null
     profil.value = null
+    erreur.value = ''
   }
 
   function nettoyerListener() {
@@ -91,6 +109,7 @@ export const useAuthStore = defineStore('auth', () => {
     profil,
     chargement,
     erreur,
+    sessionPromise: () => sessionPromise,
     initialiserSession,
     inscrire,
     connecter,

@@ -19,11 +19,11 @@ export async function inscrireUtilisateur({
   motDePasse,
   nom,
   prenom,
-  role,
   specialite = '',
   telephone = '',
 }) {
-  const credentiel = await createUserWithEmailAndPassword(auth, email, motDePasse)
+  const emailNormalise = email.trim().toLowerCase()
+  const credentiel = await createUserWithEmailAndPassword(auth, emailNormalise, motDePasse)
 
   await updateProfile(credentiel.user, {
     displayName: `${prenom} ${nom}`.trim(),
@@ -32,8 +32,8 @@ export async function inscrireUtilisateur({
   await setDoc(doc(db, 'users', credentiel.user.uid), {
     nom,
     prenom,
-    email,
-    role,
+    email: emailNormalise,
+    role: 'PATIENT',
     specialite,
     telephone,
     createdAt: serverTimestamp(),

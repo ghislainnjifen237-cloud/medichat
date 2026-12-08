@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/useAuthStore.js'
 import { CalendarDays, ChevronRight, LogOut, Menu, MessageCircle, Stethoscope, Ticket, UserCog, Users, X } from 'lucide-vue-next'
@@ -10,12 +10,18 @@ const authStore = useAuthStore()
 const menuOuvert = ref(false)
 
 const navigationParRole = {
-  PATIENT: [{ label: 'Mes rendez-vous', chemin: '/patient', icone: CalendarDays }],
-  MEDECIN: [{ label: 'Consultation', chemin: '/medecin', icone: Stethoscope }, { label: 'Messagerie', chemin: '/medecin', icone: MessageCircle }],
+  PATIENT: [{ label: 'Mes rendez-vous', chemin: '/patient', icone: CalendarDays }, { label: 'Messagerie', chemin: '/messagerie', icone: MessageCircle }],
+  MEDECIN: [{ label: 'Consultation', chemin: '/medecin', icone: Stethoscope }, { label: 'Messagerie', chemin: '/messagerie', icone: MessageCircle }],
   SECRETAIRE: [{ label: 'Rendez-vous', chemin: '/secretaire', icone: Users }, { label: 'File d’attente', chemin: '/secretaire', icone: Ticket }],
   ADMIN: [{ label: 'Administration', chemin: '/admin', icone: UserCog }],
 }
-const navigation = navigationParRole[authStore.profil?.role] ?? []
+const navigation = computed(() => navigationParRole[authStore.profil?.role] ?? [])
+
+function fermerMenu(event) {
+  if (event.key === 'Escape') menuOuvert.value = false
+}
+onMounted(() => window.addEventListener('keydown', fermerMenu))
+onUnmounted(() => window.removeEventListener('keydown', fermerMenu))
 
 async function deconnecter() {
   await authStore.deconnecter()
@@ -48,17 +54,17 @@ async function deconnecter() {
 
     <div class="app-main">
       <header class="topbar">
-        <button class="menu-button" @click="menuOuvert = true"><Menu :size="20" /></button>
+        <button class="menu-button" aria-label="Ouvrir le menu" :aria-expanded="menuOuvert" @click="menuOuvert = true"><Menu :size="20" /></button>
         <div><h1>{{ props.title }}</h1><p v-if="props.subtitle">{{ props.subtitle }}</p></div>
-        <button class="mobile-avatar">{{ authStore.profil?.prenom?.[0] ?? 'U' }}</button>
+        <span class="mobile-avatar" role="img" aria-label="Profil utilisateur">{{ authStore.profil?.prenom?.[0] ?? 'U' }}</span>
       </header>
       <main class="content"><slot /></main>
     </div>
 
-    <div v-if="menuOuvert" class="mobile-menu open">
+    <div v-if="menuOuvert" class="mobile-menu open" @keydown="fermerMenu">
       <button class="mobile-overlay" aria-label="Fermer le menu" @click="menuOuvert = false" />
       <aside class="mobile-drawer">
-        <div class="row"><span class="brand-name">Egy-MediChat</span><button class="menu-button" @click="menuOuvert = false"><X :size="20" /></button></div>
+        <div class="row"><span class="brand-name">Egy-MediChat</span><button class="menu-button" aria-label="Fermer le menu" @click="menuOuvert = false"><X :size="20" /></button></div>
         <nav class="sidebar-nav">
           <RouterLink v-for="item in navigation" :key="item.label" :to="item.chemin" class="nav-link" @click="menuOuvert = false">
             <component :is="item.icone" :size="19" /> {{ item.label }} <ChevronRight :size="18" />

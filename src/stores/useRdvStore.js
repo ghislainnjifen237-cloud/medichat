@@ -18,6 +18,7 @@ export const useRdvStore = defineStore('rdv', () => {
   async function chargerCreneaux(medecinId) {
     chargement.value = true
     erreur.value = ''
+    creneaux.value = []
     try {
       creneaux.value = await obtenirCreneauxDisponibles(medecinId)
     } catch (error) {

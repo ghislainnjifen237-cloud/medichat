@@ -13,9 +13,13 @@ const motDePasse = ref('')
 async function soumettre() {
   try {
     await authStore.connecter(email.value, motDePasse.value)
-    authStore.initialiserSession()
     const destination = { PATIENT: '/patient', MEDECIN: '/medecin', SECRETAIRE: '/secretaire', ADMIN: '/admin' }[authStore.profil?.role]
-    router.push(route.query.redirect || destination || '/connexion')
+    const redirect = typeof route.query.redirect === 'string'
+      && route.query.redirect.startsWith('/')
+      && !route.query.redirect.startsWith('//')
+      ? route.query.redirect
+      : null
+    router.push(redirect || destination || '/connexion')
   } catch (error) {
     console.error(error)
   }

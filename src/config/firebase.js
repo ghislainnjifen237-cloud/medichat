@@ -11,11 +11,15 @@ const firebaseConfig = {
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+  ...(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
+    ? { measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID }
+    : {}),
 }
 
-// Vérification explicite afin d'éviter une initialisation silencieuse mal configurée.
-const missingKeys = Object.entries(firebaseConfig)
+// Vérification des champs requis; Analytics reste facultatif.
+const clesRequises = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId']
+const missingKeys = clesRequises
+  .map((key) => [key, firebaseConfig[key]])
   .filter(([, value]) => !value)
   .map(([key]) => key)
 

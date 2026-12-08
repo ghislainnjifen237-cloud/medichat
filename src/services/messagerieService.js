@@ -3,11 +3,13 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
+  startAfter,
   serverTimestamp,
-  setDoc,
   where,
   writeBatch,
 } from 'firebase/firestore'
@@ -15,12 +17,26 @@ import { db } from '../config/firebase.js'
 
 /** Crée une nouvelle conversation ou écrase ses métadonnées si elle existe déjà. */
 export function creerConversation({ conversationId, participants, rendezVousId = null }) {
-  return setDoc(doc(db, 'conversations', conversationId), {
-    participants,
-    rendezVousId,
-    dernierMessage: '',
-    dateDernierMessage: serverTimestamp(),
-  }, { merge: true })
+  const conversationRef = doc(db, 'conversations', conversationId)
+  return runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(conversationRef)
+    if (!snapshot.exists()) {
+      transaction.set(conversationRef, {
+        participants,
+        rendezVousId,
+        dernierMessage: '',
+        dateDernierMessage: serverTimestamp(),
+      })
+    }
+  })
+}
+
+/** Ouvre une conversation patient-médecin à identifiant stable. */
+export async function ouvrirConversation({ userId, medecinId, rendezVousId = null }) {
+  const participants = [userId, medecinId].sort()
+  const conversationId = participants.join('__')
+  await creerConversation({ conversationId, participants, rendezVousId })
+  return conversationId
 }
 
 /**
@@ -57,11 +73,12 @@ export async function envoyerMessage({ conversationId, expediteurId, contenu }) 
 export function observerMessages(conversationId, callback, onError) {
   const requete = query(
     collection(db, 'conversations', conversationId, 'messages'),
-    orderBy('createdAt', 'asc'),
+    orderBy('createdAt', 'desc'),
+    limit(50),
   )
 
   return onSnapshot(requete, (snapshot) => {
-    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })))
+    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).reverse())
   }, onError)
 }
 
@@ -80,20 +97,22 @@ export function observerConversations(userId, callback, onError) {
 /** Marque les messages reçus d’une autre personne comme lus. */
 export async function marquerMessagesCommeLus(conversationId, userId) {
   const messagesRef = collection(db, 'conversations', conversationId, 'messages')
-  const requete = query(messagesRef, where('lu', '==', false))
-  const snapshot = await getDocs(requete)
-  const batch = writeBatch(db)
+  let curseur = null
   let nombreModifie = 0
 
-  snapshot.docs
-    .filter((message) => message.data().expediteurId !== userId)
-    .forEach((message) => {
-      batch.update(message.ref, { lu: true })
-      nombreModifie += 1
-    })
-
-  if (nombreModifie > 0) {
-    await batch.commit()
+  while (true) {
+    const contraintes = [where('lu', '==', false), limit(400)]
+    if (curseur) contraintes.push(startAfter(curseur))
+    const snapshot = await getDocs(query(messagesRef, ...contraintes))
+    const aMarquer = snapshot.docs.filter((message) => message.data().expediteurId !== userId)
+    if (aMarquer.length) {
+      const batch = writeBatch(db)
+      aMarquer.forEach((message) => batch.update(message.ref, { lu: true }))
+      await batch.commit()
+      nombreModifie += aMarquer.length
+    }
+    if (snapshot.size < 400) break
+    curseur = snapshot.docs[snapshot.docs.length - 1]
   }
 
   return nombreModifie

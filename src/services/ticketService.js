@@ -10,6 +10,7 @@ import {
   updateDoc,
 } from 'firebase/firestore'
 import { db } from '../config/firebase.js'
+import { dateLocaleISO } from '../utils/dates.js'
 import {
   StatutRendezVous,
   StatutTicket,
@@ -31,12 +32,36 @@ export function formaterCodeTicket(numero) {
  * Le compteur de queues/{queueId} est incrémenté dans la même transaction.
  */
 export async function attribuerTicket({ medecinId, dateService, appointmentId = null, patientId = null }) {
+  if (!medecinId || !/^\d{4}-\d{2}-\d{2}$/.test(dateService) || !patientId && !appointmentId) {
+    throw new Error('Un médecin, une date valide et un patient sont requis pour créer un ticket.')
+  }
+
   const queueId = obtenirQueueId(dateService, medecinId)
   const queueRef = doc(db, 'queues', queueId)
   const ticketRef = doc(collection(db, 'queues', queueId, 'tickets'))
 
   return runTransaction(db, async (transaction) => {
+    const appointmentRef = appointmentId ? doc(db, 'appointments', appointmentId) : null
+    const appointmentSnapshot = appointmentRef ? await transaction.get(appointmentRef) : null
     const queueSnapshot = await transaction.get(queueRef)
+
+    if (appointmentId) {
+      if (!appointmentSnapshot?.exists()) throw new Error('Rendez-vous introuvable.')
+      const rendezVous = appointmentSnapshot.data()
+      if (rendezVous.statut !== StatutRendezVous.CONFIRME || rendezVous.medecinId !== medecinId) {
+        throw new Error('Ce rendez-vous ne peut pas recevoir de ticket pour cette file.')
+      }
+      if (rendezVous.ticketCode) throw new Error('Un ticket existe déjà pour ce rendez-vous.')
+      if (patientId && rendezVous.patientId !== patientId) {
+        throw new Error('Le patient ne correspond pas au rendez-vous sélectionné.')
+      }
+      patientId = rendezVous.patientId
+      const creneauSnapshot = await transaction.get(doc(db, 'creneaux', rendezVous.creneauId))
+      const dateCreneau = creneauSnapshot.data()?.dateHeureDebut
+      if (!creneauSnapshot.exists() || !dateCreneau || dateLocaleISO(dateCreneau.toDate()) !== dateService) {
+        throw new Error('La date de service ne correspond pas au créneau du rendez-vous.')
+      }
+    }
 
     if (queueSnapshot.exists()) {
       const dernierNumero = queueSnapshot.data().dernierNumeroAttribue ?? 0
@@ -58,7 +83,7 @@ export async function attribuerTicket({ medecinId, dateService, appointmentId = 
       })
 
       if (appointmentId) {
-        transaction.update(doc(db, 'appointments', appointmentId), {
+        transaction.update(appointmentRef, {
           ticketCode: codeTicket,
         })
       }
@@ -85,9 +110,8 @@ export async function attribuerTicket({ medecinId, dateService, appointmentId = 
     })
 
     if (appointmentId) {
-      transaction.update(doc(db, 'appointments', appointmentId), {
+      transaction.update(appointmentRef, {
         ticketCode: codeTicket,
-        statut: StatutRendezVous.CONFIRME,
       })
     }
 
@@ -108,6 +132,14 @@ export async function changerStatutTicket({ queueId, ticketId, nouveauStatut }) 
     }
 
     const ancienStatut = ticketSnapshot.data().statut
+    const appointmentId = ticketSnapshot.data().appointmentId
+    const appointmentRef = appointmentId ? doc(db, 'appointments', appointmentId) : null
+    const appointmentSnapshot = appointmentRef ? await transaction.get(appointmentRef) : null
+    const queueSnapshot = await transaction.get(queueRef)
+
+    if (!queueSnapshot.exists()) throw new Error('File d’attente introuvable.')
+    if (appointmentRef && !appointmentSnapshot?.exists()) throw new Error('Rendez-vous associé introuvable.')
+
     const transitionsAutorisees = TransitionsTicket[ancienStatut] ?? []
 
     if (!transitionsAutorisees.includes(nouveauStatut)) {
@@ -118,6 +150,14 @@ export async function changerStatutTicket({ queueId, ticketId, nouveauStatut }) 
       statut: nouveauStatut,
       updatedAt: serverTimestamp(),
     })
+
+    if (appointmentRef && (nouveauStatut === StatutTicket.TERMINE || nouveauStatut === StatutTicket.ABSENT)) {
+      transaction.update(appointmentRef, {
+        statut: nouveauStatut === StatutTicket.TERMINE
+          ? StatutRendezVous.HONORE
+          : StatutRendezVous.ABSENT,
+      })
+    }
 
     // ticketActuel représente le ticket appelé ou actuellement en consultation.
     if (nouveauStatut === StatutTicket.APPELE || nouveauStatut === StatutTicket.EN_CONSULTATION) {

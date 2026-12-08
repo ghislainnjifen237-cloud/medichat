@@ -1,38 +1,45 @@
-# medichat
+# Egy-MediChat
 
-This template should help get you started developing with Vue 3 in Vite.
+Application de gestion des rendez-vous, des files d'attente et des échanges patient–médecin. Stack : Vue 3, Vite, Pinia et Firebase Authentication/Firestore.
 
-## Recommended IDE Setup
+## Démarrage local
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+1. Installer les dépendances avec `npm install`.
+2. Créer `.env.local` à la racine avec les variables `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID` et `VITE_FIREBASE_APP_ID`.
+3. Dans Firebase Console, activer Email/Mot de passe et créer Firestore.
+4. Lancer `npm run dev`. Pour vérifier la compilation de production : `npm run build`.
 
-## Recommended Browser Setup
+Les variables `VITE_*` sont intégrées au client web : elles ne doivent pas contenir de secrets serveur. La sécurité des données repose sur les règles Firestore et la configuration du projet Firebase.
 
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
+## Mise en service des rôles
 
-## Customize configuration
+L’inscription publique crée uniquement des comptes `PATIENT`. Pour amorcer l’administration :
 
-See [Vite Configuration Reference](https://vite.dev/config/).
+1. Créer votre propre compte depuis l’application.
+2. Dans Firebase Console, vérifier le document `users/{uid}` correspondant et lui attribuer le rôle `ADMIN`.
+3. Se déconnecter puis se reconnecter pour recharger le profil.
+4. Les professionnels et secrétaires créent d’abord un compte patient; l’administrateur leur attribue ensuite le rôle voulu et, pour les médecins, renseigne la spécialité.
 
-## Project Setup
+Ne jamais donner un rôle privilégié par une modification contrôlée par le navigateur. Le tableau d’administration ne permet pas de modifier le rôle de l’administrateur connecté afin d’éviter son verrouillage accidentel.
 
-```sh
-npm install
-```
+## Parcours disponibles
 
-### Compile and Hot-Reload for Development
+- **Patient :** recherche d’un médecin par nom/spécialité, consultation des créneaux futurs, réservation/annulation avant l’émission d’un ticket, consultation de ses rendez-vous et démarrage d’une conversation avec un médecin.
+- **Secrétaire :** recherche d’un patient par adresse e-mail exacte, émission d’un ticket de passage ou rattachement à un rendez-vous confirmé, suivi de la file quotidienne et filtre par ticket/statut.
+- **Médecin :** suivi de ses rendez-vous, appel du prochain ticket, signalement d’une absence, démarrage et clôture d’une consultation; la clôture met également à jour le rendez-vous.
+- **Médecin et patient :** conversations privées, messages en temps réel, indicateur de lecture et chargement limité aux 50 messages récents.
+- **Administrateur :** indicateurs globaux, recherche des comptes et attribution des rôles/spécialités.
 
-```sh
-npm run dev
-```
+Les files utilisent le jour local au format `YYYY-MM-DD`; les créneaux Firestore doivent contenir `medecinId`, `statut: DISPONIBLE` et `dateHeureDebut` (Timestamp Firestore). Les profils médecins doivent avoir `role: MEDECIN`.
 
-### Compile and Minify for Production
+## Déploiement Firestore
 
-```sh
-npm run build
-```
+Le fichier `firebase.json` référence les règles et index du dépôt. Après avoir configuré le projet Firebase actif dans la CLI, déployer les règles et index Firestore du dépôt avant d’utiliser les parcours. La création de certains index peut prendre quelques minutes.
+
+**Avant d’appliquer les nouvelles règles à une base déjà utilisée**, migrer les créneaux réservés existants pour ajouter `reservationUid` et `appointmentId`, à partir du rendez-vous lié, et vérifier qu’il n’existe qu’un rendez-vous confirmé par créneau. Les nouvelles annulations exigent ce lien atomique; les anciennes réservations sans ces champs nécessitent une correction administrative contrôlée.
+
+À tester dans l’émulateur avant production : création de profil patient uniquement, élévation de rôle refusée côté client, réservation concurrente, annulation atomique, permissions de lecture des files, transitions de tickets et accès aux conversations/messages.
+
+## Limites et données personnelles
+
+Les règles permettent aux utilisateurs authentifiés de lire les documents de profil médecin pour alimenter l’annuaire. Firestore n’offre pas de filtrage de champs à la lecture : ne stockez donc dans ces profils que les informations destinées à être visibles dans l’annuaire, ou migrez celui-ci vers une collection publique distincte. Les données médicales réelles nécessitent une revue sécurité, conformité, sauvegarde et rétention avant production.

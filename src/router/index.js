@@ -10,6 +10,7 @@ const routes = [
   { path: '/medecin', name: 'medecin', component: () => import('../views/MedecinView.vue'), meta: { roles: ['MEDECIN'] } },
   { path: '/secretaire', name: 'secretaire', component: () => import('../views/SecretaireView.vue'), meta: { roles: ['SECRETAIRE', 'ADMIN'] } },
   { path: '/admin', name: 'admin', component: () => import('../views/AdminView.vue'), meta: { roles: ['ADMIN'] } },
+  { path: '/messagerie', name: 'messagerie', component: () => import('../views/MessagerieView.vue'), meta: { roles: ['PATIENT', 'MEDECIN'] } },
   { path: '/non-autorise', name: 'forbidden', component: () => import('../views/ForbiddenView.vue'), meta: { public: true } },
   { path: '/:pathMatch(.*)*', redirect: '/connexion' },
 ]
@@ -22,9 +23,16 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
+  await authStore.initialiserSession()
 
-  if (!authStore.firebaseUser && !authStore.profil) {
-    authStore.initialiserSession()
+  if (to.name === 'login' && authStore.firebaseUser) {
+    const accueil = {
+      PATIENT: 'patient',
+      MEDECIN: 'medecin',
+      SECRETAIRE: 'secretaire',
+      ADMIN: 'admin',
+    }[authStore.profil?.role]
+    return accueil ? { name: accueil } : { name: 'forbidden' }
   }
 
   if (to.meta.public) {
