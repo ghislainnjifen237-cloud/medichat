@@ -1,21 +1,46 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/useAuthStore.js'
-import { CalendarDays, ChevronRight, LogOut, Menu, MessageCircle, Stethoscope, Ticket, UserCog, Users, X } from 'lucide-vue-next'
+import { CalendarDays, ChevronRight, LayoutDashboard, LogOut, Menu, MessageCircle, Moon, Stethoscope, Sun, Ticket, Users, X } from 'lucide-vue-next'
 
 const props = defineProps({ title: { type: String, required: true }, subtitle: { type: String, default: '' } })
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const menuOuvert = ref(false)
+const themeSombre = ref(false)
+
+try {
+  themeSombre.value = localStorage.getItem('medichat-theme') === 'dark'
+} catch {
+  // Le thème reste utilisable même si le stockage local est désactivé.
+}
+
+watch(themeSombre, (sombre) => {
+  document.documentElement.dataset.theme = sombre ? 'dark' : 'light'
+  try {
+    localStorage.setItem('medichat-theme', sombre ? 'dark' : 'light')
+  } catch {
+    // Le choix s’applique à la session courante sans stockage persistant.
+  }
+}, { immediate: true })
 
 const navigationParRole = {
   PATIENT: [{ label: 'Mes rendez-vous', chemin: '/patient', icone: CalendarDays }, { label: 'Messagerie', chemin: '/messagerie', icone: MessageCircle }],
   MEDECIN: [{ label: 'Consultation', chemin: '/medecin', icone: Stethoscope }, { label: 'Messagerie', chemin: '/messagerie', icone: MessageCircle }],
   SECRETAIRE: [{ label: 'Rendez-vous', chemin: '/secretaire', icone: Users }, { label: 'File d’attente', chemin: '/secretaire', icone: Ticket }],
-  ADMIN: [{ label: 'Administration', chemin: '/admin', icone: UserCog }],
+  ADMIN: [
+    { label: 'Vue d’ensemble', chemin: '/admin', icone: LayoutDashboard, section: 'overview' },
+    { label: 'Tickets du jour', chemin: '/admin?section=tickets', icone: Ticket, section: 'tickets' },
+    { label: 'Patients & comptes', chemin: '/admin?section=patients', icone: Users, section: 'patients' },
+  ],
 }
 const navigation = computed(() => navigationParRole[authStore.profil?.role] ?? [])
+function itemActif(item) {
+  if (authStore.profil?.role !== 'ADMIN') return false
+  return item.section === (route.query.section || 'overview')
+}
 
 function fermerMenu(event) {
   if (event.key === 'Escape') menuOuvert.value = false
@@ -38,7 +63,7 @@ async function deconnecter() {
       </div>
 
       <nav class="sidebar-nav">
-        <RouterLink v-for="item in navigation" :key="item.chemin + item.label" :to="item.chemin" class="nav-link">
+        <RouterLink v-for="item in navigation" :key="item.chemin + item.label" :to="item.chemin" class="nav-link" :class="{ 'nav-link-current': itemActif(item), 'admin-navigation-link': item.section }">
           <component :is="item.icone" :size="19" /> {{ item.label }}
         </RouterLink>
       </nav>
@@ -56,6 +81,11 @@ async function deconnecter() {
       <header class="topbar">
         <button class="menu-button" aria-label="Ouvrir le menu" :aria-expanded="menuOuvert" @click="menuOuvert = true"><Menu :size="20" /></button>
         <div><h1>{{ props.title }}</h1><p v-if="props.subtitle">{{ props.subtitle }}</p></div>
+        <button class="theme-toggle" role="switch" :aria-checked="themeSombre" :aria-label="themeSombre ? 'Désactiver le mode sombre' : 'Activer le mode sombre'" @click="themeSombre = !themeSombre">
+          <Sun :size="15" class="theme-sun" />
+          <span class="theme-track"><span class="theme-thumb" /></span>
+          <Moon :size="15" class="theme-moon" />
+        </button>
         <span class="mobile-avatar" role="img" aria-label="Profil utilisateur">{{ authStore.profil?.prenom?.[0] ?? 'U' }}</span>
       </header>
       <main class="content"><slot /></main>
@@ -66,7 +96,7 @@ async function deconnecter() {
       <aside class="mobile-drawer">
         <div class="row"><span class="brand-name">Egy-MediChat</span><button class="menu-button" aria-label="Fermer le menu" @click="menuOuvert = false"><X :size="20" /></button></div>
         <nav class="sidebar-nav">
-          <RouterLink v-for="item in navigation" :key="item.label" :to="item.chemin" class="nav-link" @click="menuOuvert = false">
+          <RouterLink v-for="item in navigation" :key="item.label" :to="item.chemin" class="nav-link" :class="{ 'nav-link-current': itemActif(item), 'admin-navigation-link': item.section }" @click="menuOuvert = false">
             <component :is="item.icone" :size="19" /> {{ item.label }} <ChevronRight :size="18" />
           </RouterLink>
         </nav>
@@ -135,7 +165,8 @@ async function deconnecter() {
 }
 
 .nav-link:hover,
-.nav-link.router-link-active {
+.nav-link.nav-link-current,
+.nav-link.router-link-active:not(.admin-navigation-link) {
   background: #eafaf7;
   color: #0f766e;
 }
@@ -193,6 +224,14 @@ async function deconnecter() {
 .menu-button,
 .mobile-avatar { display: none; }
 
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 10px; border: 1px solid #e3e8ef; border-radius: 999px; color: #64748b; background: #f8fafc; }
+.theme-track { position: relative; width: 35px; height: 20px; border-radius: 999px; background: #cbd5e1; transition: background .2s ease; }
+.theme-thumb { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(15,23,42,.25); transition: transform .2s ease; }
+.theme-toggle[aria-checked="true"] { color: #b7c8ff; background: #172033; border-color: #334155; }
+.theme-toggle[aria-checked="true"] .theme-track { background: #0d9488; }
+.theme-toggle[aria-checked="true"] .theme-thumb { transform: translateX(15px); }
+.theme-toggle:focus-visible { outline: 3px solid rgba(13,148,136,.35); outline-offset: 2px; }
+
 .mobile-overlay {
   position: absolute;
   inset: 0;
@@ -224,6 +263,7 @@ async function deconnecter() {
   .topbar { min-height: 66px; padding: 0 16px; }
   .topbar p { display: none; }
   .topbar h1 { font-size: 19px; }
+  .theme-toggle { height: 36px; gap: 5px; padding: 0 7px; }
   .content { padding: 18px 16px; }
   .mobile-menu.open { display: block; position: fixed; inset: 0; z-index: 50; }
 }

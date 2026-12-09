@@ -3,26 +3,28 @@ import { ref } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { Activity, ArrowRight, LockKeyhole, Mail } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/useAuthStore.js'
+import { obtenirDestinationConnexion } from '../utils/roleNavigation.js'
 
 const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const email = ref('')
 const motDePasse = ref('')
+const erreurConnexion = ref('')
 
 async function soumettre() {
+  erreurConnexion.value = ''
   try {
     await authStore.connecter(email.value, motDePasse.value)
     await authStore.attendreSession()
-    const destination = { PATIENT: '/patient', MEDECIN: '/medecin', SECRETAIRE: '/secretaire', ADMIN: '/admin' }[authStore.profil?.role]
-    const redirect = typeof route.query.redirect === 'string'
-      && route.query.redirect.startsWith('/')
-      && !route.query.redirect.startsWith('//')
-      ? route.query.redirect
-      : null
-    router.push(redirect || destination || '/connexion')
+    const destination = obtenirDestinationConnexion(authStore.profil?.role, route.query.redirect)
+    if (!destination) {
+      await authStore.deconnecter()
+      throw new Error('Le rôle enregistré pour ce compte est absent ou invalide. Contactez l’administrateur.')
+    }
+    await router.replace(destination)
   } catch (error) {
-    // L'erreur de connexion est affichée par le store dans le formulaire.
+    erreurConnexion.value = error.message || authStore.erreur || 'La connexion a échoué.'
   }
 }
 </script>
@@ -42,7 +44,7 @@ async function soumettre() {
         <p>Accédez à votre espace professionnel ou patient.</p>
         <label>Adresse e-mail<div class="input-shell"><Mail :size="19" /><input v-model="email" type="email" required placeholder="nom@exemple.com" /></div></label>
         <label>Mot de passe<div class="input-shell"><LockKeyhole :size="19" /><input v-model="motDePasse" type="password" required minlength="6" placeholder="••••••••" /></div></label>
-        <p v-if="authStore.erreur" class="error-message">{{ authStore.erreur }}</p>
+        <p v-if="erreurConnexion || authStore.erreur" class="error-message">{{ erreurConnexion || authStore.erreur }}</p>
         <button :disabled="authStore.chargement" class="primary-button">{{ authStore.chargement ? 'Connexion...' : 'Se connecter' }}<ArrowRight :size="18" /></button>
         <p class="auth-footer">Nouveau patient ? <RouterLink to="/inscription">Créer un compte</RouterLink></p>
       </form>

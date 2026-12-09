@@ -71,19 +71,30 @@ service cloud.firestore {
         || (ancien == 'EN_CONSULTATION' && nouveau == 'TERMINE');
     }
 
-    function conversationTicketValide(conversationId, donnees) {
+    function conversationLieeAuTicket(donnees) {
       return 'ticketId' in donnees
         && 'queueId' in donnees
+        && 'ticketCode' in donnees
+        && donnees.participants is list
+        && donnees.participants.size() == 2
         && exists(/databases/$(database)/documents/queues/$(donnees.queueId))
         && exists(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId))
-        && get(/databases/$(database)/documents/queues/$(donnees.queueId)).data.medecinId == request.auth.uid
-        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.medecinId == request.auth.uid
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)).data.medecinId
+          == get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.medecinId
         && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.patientId in donnees.participants
-        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.statut in ['VALIDE', 'APPELE', 'EN_CONSULTATION']
-        && donnees.participants.hasAll([
-          request.auth.uid,
-          get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.patientId
-        ]);
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.medecinId in donnees.participants
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.code == donnees.ticketCode;
+    }
+
+    function conversationTicketValide(donnees) {
+      return conversationLieeAuTicket(donnees)
+        && request.auth.uid == get(/databases/$(database)/documents/queues/$(donnees.queueId)).data.medecinId
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.statut in ['VALIDE', 'APPELE', 'EN_CONSULTATION'];
+    }
+
+    function medecinDuFil(conversationId) {
+      let discussion = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+      return get(/databases/$(database)/documents/queues/$(discussion.queueId)/tickets/$(discussion.ticketId)).data.medecinId;
     }
 
     match /users/{userId} {
@@ -282,32 +293,42 @@ service cloud.firestore {
       );
 
       allow create: if estAuthentifie()
+        && roleUtilisateur() == 'MEDECIN'
         && request.resource.data.participants is list
         && request.resource.data.participants.size() == 2
         && request.auth.uid in request.resource.data.participants
         && estPairePatientMedecin(request.resource.data.participants)
-        && request.resource.data.keys().hasOnly(['participants', 'rendezVousId', 'dernierMessage', 'dateDernierMessage', 'ticketId', 'ticketCode', 'queueId'])
-        && ((!('ticketId' in request.resource.data) && !('queueId' in request.resource.data) && !('ticketCode' in request.resource.data))
-          || conversationTicketValide(conversationId, request.resource.data))
-        && (roleUtilisateur() == 'PATIENT' || roleUtilisateur() == 'MEDECIN');
+        && request.resource.data.keys().hasOnly(['participants', 'rendezVousId', 'dernierMessage', 'dateDernierMessage', 'ticketId', 'ticketCode', 'queueId', 'medecinAInitie'])
+        && request.resource.data.keys().hasAll(['participants', 'rendezVousId', 'dernierMessage', 'dateDernierMessage', 'ticketId', 'ticketCode', 'queueId', 'medecinAInitie'])
+        && request.resource.data.medecinAInitie == false
+        && conversationTicketValide(request.resource.data);
 
       allow update: if estAuthentifie()
         && request.auth.uid in resource.data.participants
+        && conversationLieeAuTicket(resource.data)
         && request.resource.data.participants == resource.data.participants
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['dernierMessage', 'dateDernierMessage'])
+          .hasOnly(['dernierMessage', 'dateDernierMessage', 'medecinAInitie'])
         && request.resource.data.dernierMessage is string
-        && request.resource.data.dernierMessage.size() <= 4000;
+        && request.resource.data.dernierMessage.size() <= 4000
+        && request.resource.data.medecinAInitie == (
+          request.auth.uid == get(/databases/$(database)/documents/queues/$(resource.data.queueId)).data.medecinId
+          || ('medecinAInitie' in resource.data && resource.data.medecinAInitie == true)
+        );
 
       allow delete: if estAdmin();
 
       match /messages/{messageId} {
         allow read: if estAuthentifie()
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && conversationLieeAuTicket(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
 
         allow create: if estAuthentifie()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && conversationLieeAuTicket(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
           && request.resource.data.expediteurId == request.auth.uid
+          && (request.auth.uid == medecinDuFil(conversationId)
+            || getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.medecinAInitie == true)
           && request.resource.data.contenu is string
           && request.resource.data.contenu.size() > 0
           && request.resource.data.contenu.size() <= 4000
@@ -316,6 +337,7 @@ service cloud.firestore {
 
         allow update: if estAuthentifie()
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants
+          && conversationLieeAuTicket(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lu'])
           && resource.data.expediteurId != request.auth.uid
           && request.resource.data.lu == true;

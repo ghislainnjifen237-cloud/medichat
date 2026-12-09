@@ -4,7 +4,6 @@ import { ref } from 'vue'
 import {
   envoyerMessage,
   marquerMessagesCommeLus,
-  ouvrirConversation as ouvrirConversationService,
   ouvrirConversationTicket as ouvrirConversationTicketService,
   observerConversations,
   observerMessages,
@@ -39,16 +38,6 @@ export const useChatStore = defineStore('chat', () => {
     erreur.value = ''
     try {
       return await envoyerMessage(payload)
-    } catch (error) {
-      erreur.value = error.message
-      throw error
-    }
-  }
-
-  async function ouvrirConversation(payload) {
-    erreur.value = ''
-    try {
-      return await ouvrirConversationService(payload)
     } catch (error) {
       erreur.value = error.message
       throw error
@@ -96,7 +85,6 @@ export const useChatStore = defineStore('chat', () => {
     observerListe,
     observerConversation,
     envoyer,
-    ouvrirConversation,
     ouvrirConversationTicket,
     marquerLu,
     nettoyerMessages,

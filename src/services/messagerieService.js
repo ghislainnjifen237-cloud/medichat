@@ -2,6 +2,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -14,30 +15,6 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '../config/firebase.js'
-
-/** Crée une nouvelle conversation ou écrase ses métadonnées si elle existe déjà. */
-export function creerConversation({ conversationId, participants, rendezVousId = null }) {
-  const conversationRef = doc(db, 'conversations', conversationId)
-  return runTransaction(db, async (transaction) => {
-    const snapshot = await transaction.get(conversationRef)
-    if (!snapshot.exists()) {
-      transaction.set(conversationRef, {
-        participants,
-        rendezVousId,
-        dernierMessage: '',
-        dateDernierMessage: serverTimestamp(),
-      })
-    }
-  })
-}
-
-/** Ouvre une conversation patient-médecin à identifiant stable. */
-export async function ouvrirConversation({ userId, medecinId, rendezVousId = null }) {
-  const participants = [userId, medecinId].sort()
-  const conversationId = participants.join('__')
-  await creerConversation({ conversationId, participants, rendezVousId })
-  return conversationId
-}
 
 /** Crée ou récupère la discussion privée associée à un ticket de la file du médecin. */
 export async function ouvrirConversationTicket({ queueId, ticketId, medecinId }) {
@@ -65,6 +42,9 @@ export async function ouvrirConversationTicket({ queueId, ticketId, medecinId })
     if (!ticket.patientId || ticket.medecinId !== medecinId) {
       throw new Error('Ce ticket ne possède pas de patient ou de médecin valide.')
     }
+    if (!['VALIDE', 'APPELE', 'EN_CONSULTATION'].includes(ticket.statut)) {
+      throw new Error('Le ticket doit être validé par le médecin avant de démarrer une discussion.')
+    }
 
     const participants = [ticket.patientId, medecinId].sort()
     if (conversationSnapshot.exists()) {
@@ -83,6 +63,7 @@ export async function ouvrirConversationTicket({ queueId, ticketId, medecinId })
       ticketId,
       ticketCode: ticket.code,
       queueId,
+      medecinAInitie: false,
       rendezVousId: ticket.appointmentId ?? null,
       dernierMessage: '',
       dateDernierMessage: serverTimestamp(),
@@ -103,6 +84,12 @@ export async function envoyerMessage({ conversationId, expediteurId, contenu }) 
   const messagesRef = collection(db, 'conversations', conversationId, 'messages')
   const messageRef = doc(messagesRef)
   const conversationRef = doc(db, 'conversations', conversationId)
+  const conversationSnapshot = await getDoc(conversationRef)
+  if (!conversationSnapshot.exists()) throw new Error('Cette discussion n’existe plus.')
+  const conversation = conversationSnapshot.data()
+  const ticketSnapshot = await getDoc(doc(db, 'queues', conversation.queueId, 'tickets', conversation.ticketId))
+  if (!ticketSnapshot.exists()) throw new Error('Le ticket de cette discussion est introuvable.')
+  const medecinEnvoie = ticketSnapshot.data().medecinId === expediteurId
   const batch = writeBatch(db)
 
   batch.set(messageRef, {
@@ -112,10 +99,12 @@ export async function envoyerMessage({ conversationId, expediteurId, contenu }) 
     createdAt: serverTimestamp(),
   })
 
-  batch.update(conversationRef, {
+  const miseAJourConversation = {
     dernierMessage: contenu.trim(),
     dateDernierMessage: serverTimestamp(),
-  })
+  }
+  if (medecinEnvoie) miseAJourConversation.medecinAInitie = true
+  batch.update(conversationRef, miseAJourConversation)
 
   await batch.commit()
   return messageRef.id

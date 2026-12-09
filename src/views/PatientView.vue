@@ -1,7 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { CalendarDays, Clock3, MessageCircle, Search, Stethoscope, XCircle } from 'lucide-vue-next'
+import { CalendarDays, Clock3, Search, Stethoscope, XCircle } from 'lucide-vue-next'
 import AppShell from '../components/AppShell.vue'
 import { useAuthStore } from '../stores/useAuthStore.js'
 import { useRdvStore } from '../stores/useRdvStore.js'
@@ -10,7 +9,6 @@ import { formaterDateHeure } from '../utils/dates.js'
 
 const authStore = useAuthStore()
 const rdvStore = useRdvStore()
-const router = useRouter()
 const medecins = ref([])
 const recherche = ref('')
 const chargementMedecins = ref(false)
@@ -99,9 +97,6 @@ async function annuler(rendezVous) {
     // L'erreur détaillée est affichée depuis le store.
   }
 }
-function contacter(medecinId) {
-  router.push({ name: 'messagerie', query: medecinId ? { medecin: medecinId } : {} })
-}
 </script>
 
 <template>
@@ -119,7 +114,7 @@ function contacter(medecinId) {
         <div v-if="!chargementMedecins && !medecinsFiltres().length" class="empty-card">Aucun médecin trouvé. Contactez l’accueil pour compléter l’annuaire.</div>
         <div class="stack">
           <article v-for="medecin in medecinsFiltres()" :key="medecin.id" class="card card-padding">
-            <div class="row"><div class="ticket-info"><span class="icon-mark"><Stethoscope :size="20" /></span><div><h3>{{ medecin.prenom }} {{ medecin.nom }}</h3><p class="muted">{{ medecin.specialite || 'Médecine générale' }}</p></div></div><button class="secondary-button" @click="contacter(medecin.id)"><MessageCircle :size="17" /> Écrire</button></div>
+            <div class="row"><div class="ticket-info"><span class="icon-mark"><Stethoscope :size="20" /></span><div><h3>{{ medecin.prenom }} {{ medecin.nom }}</h3><p class="muted">{{ medecin.specialite || 'Médecine générale' }}</p></div></div></div>
             <button class="text-button" @click="rechercherCreneaux(medecin)">Voir les disponibilités</button>
             <div v-if="rdvStore.creneaux.some((item) => item.medecinId === medecin.id)" class="creneaux-grid">
               <article v-for="creneau in rdvStore.creneaux.filter((item) => item.medecinId === medecin.id)" :key="creneau.id" class="creneau-card">
@@ -136,7 +131,7 @@ function contacter(medecinId) {
           <div v-for="rdv in rdvStore.rendezVous" :key="rdv.id" class="list-item"><div><b>{{ rdv.motif || 'Consultation' }}</b><p class="muted">{{ medecins.find((item) => item.id === rdv.medecinId)?.prenom || 'Médecin' }} {{ medecins.find((item) => item.id === rdv.medecinId)?.nom || '' }} · {{ formaterDateHeure(rdv.dateHeureDebut) }}</p><p v-if="rdv.ticketCode" class="ticket-status">Ticket <strong>{{ rdv.ticketCode }}</strong> · {{ rdv.ticketStatut || 'EN_ATTENTE' }}</p></div><button v-if="rdv.statut === 'CONFIRME' && ['EN_ATTENTE', 'VALIDE'].includes(rdv.ticketStatut || 'EN_ATTENTE')" class="icon-button" aria-label="Annuler le rendez-vous et son ticket" :disabled="rdvStore.chargement" @click="annuler(rdv)"><XCircle :size="18" /></button></div>
           <p v-if="!rdvStore.rendezVous.length" class="empty-text">Aucun rendez-vous pour le moment.</p>
         </div>
-        <div class="card card-padding dark-card"><p class="muted">Besoin d'aide ?</p><h3>Échangez avec un médecin</h3><button class="secondary-button full-width" @click="contacter()"><MessageCircle :size="18" /> Ouvrir la messagerie</button></div>
+        <div class="card card-padding dark-card"><p class="muted">Vos échanges</p><h3>Le médecin peut vous écrire à partir de votre ticket</h3><p class="muted">La messagerie sera disponible dès qu’un médecin aura ouvert une discussion liée à votre ticket.</p></div>
       </aside>
     </div>
 

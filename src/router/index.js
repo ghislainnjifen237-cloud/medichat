@@ -1,6 +1,7 @@
 // Configuration centralisée des routes et gardes par rôle.
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/useAuthStore.js'
+import { obtenirEspaceRole } from '../utils/roleNavigation.js'
 
 const routes = [
   { path: '/', redirect: '/connexion' },
@@ -26,13 +27,8 @@ router.beforeEach(async (to) => {
   await authStore.attendreSession()
 
   if (to.name === 'login' && authStore.firebaseUser) {
-    const accueil = {
-      PATIENT: 'patient',
-      MEDECIN: 'medecin',
-      SECRETAIRE: 'secretaire',
-      ADMIN: 'admin',
-    }[authStore.profil?.role]
-    return accueil ? { name: accueil } : { name: 'forbidden' }
+    const espace = obtenirEspaceRole(authStore.profil?.role)
+    return espace || { name: 'forbidden' }
   }
 
   if (to.meta.public) {

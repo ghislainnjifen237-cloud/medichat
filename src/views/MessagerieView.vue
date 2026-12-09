@@ -14,24 +14,20 @@ const conversationSelectionnee = ref('')
 const texte = ref('')
 const interlocuteurs = ref({})
 const erreurLocale = ref('')
-const conversationsTriees = computed(() => [...chatStore.conversations].sort((a, b) => {
+const conversationsTriees = computed(() => chatStore.conversations
+  .filter((conversation) => conversation.ticketId && conversation.queueId)
+  .sort((a, b) => {
   const dateA = a.dateDernierMessage?.toMillis?.() ?? 0
   const dateB = b.dateDernierMessage?.toMillis?.() ?? 0
   return dateB - dateA
-}))
+  }))
 const conversationActive = computed(() => conversationsTriees.value.find((item) => item.id === conversationSelectionnee.value))
 
 onMounted(async () => {
   const userId = authStore.firebaseUser?.uid
   if (!userId) return
   chatStore.observerListe(userId)
-  if (route.query.medecin && authStore.profil?.role === 'PATIENT') {
-    try {
-      conversationSelectionnee.value = await chatStore.ouvrirConversation({ userId, medecinId: String(route.query.medecin) })
-    } catch (error) {
-      erreurLocale.value = error.message
-    }
-  } else if (route.query.ticket && route.query.queue && authStore.profil?.role === 'MEDECIN') {
+  if (route.query.ticket && route.query.queue && authStore.profil?.role === 'MEDECIN') {
     try {
       conversationSelectionnee.value = await chatStore.ouvrirConversationTicket({
         queueId: String(route.query.queue),
@@ -99,20 +95,23 @@ function partenaire(conversation) {
           <span class="ticket-avatar"><UserRound :size="18" /></span>
           <span><b>{{ partenaire(conversation) }}</b><small>{{ conversation.dernierMessage || 'Démarrer la conversation' }}</small></span>
         </button>
-        <p v-if="!conversationsTriees.length" class="empty-text">Aucune conversation. Depuis votre espace, choisissez un médecin pour lui écrire.</p>
+        <p v-if="!conversationsTriees.length" class="empty-text">Aucune discussion liée à un ticket pour le moment. Un médecin pourra vous écrire à partir de votre ticket.</p>
       </aside>
 
       <section class="chat-panel" aria-label="Messages">
         <header v-if="conversationActive" class="chat-header"><span class="icon-mark"><MessageCircle :size="19" /></span><div><b>{{ partenaire(conversationActive) }}</b><p class="muted">Échange privé<span v-if="conversationActive.ticketCode"> · Ticket {{ conversationActive.ticketCode }}</span></p></div></header>
-        <div v-if="conversationActive" class="messages" aria-live="polite">
+        <div v-if="!conversationActive" class="chat-empty"><MessageCircle :size="30" /><p>Sélectionnez une conversation pour afficher les messages.</p></div>
+        <div v-else-if="authStore.profil?.role === 'PATIENT' && !conversationActive.medecinAInitie" class="waiting-for-doctor">
+          <MessageCircle :size="24" /><p>Le médecin a ouvert cette discussion depuis votre ticket. Vous pourrez répondre dès qu’il vous aura envoyé son premier message.</p>
+        </div>
+        <div v-else class="messages" aria-live="polite">
           <p v-if="!chatStore.messages.length" class="empty-text">Envoyez le premier message.</p>
           <article v-for="message in chatStore.messages" :key="message.id" class="message-bubble" :class="{ mine: message.expediteurId === authStore.firebaseUser?.uid }">
             <p>{{ message.contenu }}</p>
             <small>{{ message.createdAt?.toDate?.()?.toLocaleString?.('fr-FR') || 'À l’instant' }}</small>
           </article>
         </div>
-        <div v-else class="chat-empty"><MessageCircle :size="30" /><p>Sélectionnez une conversation pour afficher les messages.</p></div>
-        <form v-if="conversationActive" class="composer" @submit.prevent="envoyer">
+        <form v-if="conversationActive && (authStore.profil?.role !== 'PATIENT' || conversationActive.medecinAInitie)" class="composer" @submit.prevent="envoyer">
           <label class="sr-only" for="message">Votre message</label>
           <textarea id="message" v-model="texte" rows="2" maxlength="4000" placeholder="Écrire un message…" />
           <button class="primary-button" :disabled="!texte.trim()"><Send :size="17" /> Envoyer</button>
@@ -141,6 +140,8 @@ function partenaire(conversation) {
 .composer { display: flex; align-items: flex-end; gap: 10px; padding: 14px; border-top: 1px solid #e3e8ef; }
 .composer textarea { flex: 1; resize: vertical; border: 1px solid #dce3ec; border-radius: 10px; padding: 12px; }
 .chat-empty { flex: 1; display: grid; place-content: center; justify-items: center; color: #718096; }
+.waiting-for-doctor { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 28px; color: #64748b; text-align: center; }
+.waiting-for-doctor p { max-width: 430px; line-height: 1.6; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media (max-width: 680px) { .chat-layout { grid-template-columns: 1fr; } .conversation-list { border-right: 0; border-bottom: 1px solid #e3e8ef; max-height: 230px; overflow-y: auto; } .composer { align-items: stretch; flex-direction: column; } }
 </style>
