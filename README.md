@@ -24,19 +24,24 @@ Ne jamais donner un rôle privilégié par une modification contrôlée par le n
 
 ## Parcours disponibles
 
-- **Patient :** recherche d’un médecin par nom/spécialité, consultation des créneaux futurs, réservation/annulation avant l’émission d’un ticket, consultation de ses rendez-vous et démarrage d’une conversation avec un médecin.
-- **Secrétaire :** recherche d’un patient par adresse e-mail exacte, émission d’un ticket de passage ou rattachement à un rendez-vous confirmé, suivi de la file quotidienne et filtre par ticket/statut.
-- **Médecin :** suivi de ses rendez-vous, appel du prochain ticket, signalement d’une absence, démarrage et clôture d’une consultation; la clôture met également à jour le rendez-vous.
+- **Patient :** recherche d’un médecin par nom/spécialité, consultation des créneaux futurs, formulaire de préconsultation (âge, poids facultatif, symptômes, durée, allergies, traitements et antécédents). À la confirmation, l’application crée atomiquement le rendez-vous et le ticket puis le soumet dans la file de l’institution. Le patient suit son ticket et peut annuler avant sa prise en charge.
+- **Secrétaire :** choisit une file par médecin/date, voit les tickets soumis par les patients en temps réel et leurs statuts. Elle ne crée pas de tickets; elle peut exceptionnellement valider, appeler, avancer ou terminer un ticket si le médecin a omis l’action.
+- **Médecin :** reçoit la file en temps réel avec le nom du patient, valide un ticket, ouvre depuis ce ticket une discussion privée liée au patient, appelle le prochain ticket validé, signale une absence et clôture la consultation; la clôture met également à jour le rendez-vous.
+- **Ticket → discussion :** un ticket patient commence `EN_ATTENTE`; le médecin le valide (`VALIDE`), puis peut le discuter ou l’appeler. La secrétaire peut faire ces changements uniquement comme relais de suivi. La conversation privée dédiée au ticket apparaît aussi dans la messagerie du patient.
 - **Médecin et patient :** conversations privées, messages en temps réel, indicateur de lecture et chargement limité aux 50 messages récents.
 - **Administrateur :** indicateurs globaux, recherche des comptes et attribution des rôles/spécialités.
 
 Les files utilisent le jour local au format `YYYY-MM-DD`; les créneaux Firestore doivent contenir `medecinId`, `statut: DISPONIBLE` et `dateHeureDebut` (Timestamp Firestore). Les profils médecins doivent avoir `role: MEDECIN`.
+
+Les informations de préconsultation sont stockées dans `appointments/{id}/intake/initial`, séparément du ticket et du résumé du rendez-vous. Les règles n’autorisent leur lecture qu’au patient concerné et au médecin affecté; elles sont immuables après la réservation dans cette version. Ne demandez que les informations nécessaires et n’utilisez pas ce formulaire pour le triage d’urgences.
 
 ## Déploiement Firestore
 
 Le fichier `firebase.json` référence les règles et index du dépôt. Après avoir configuré le projet Firebase actif dans la CLI, déployer les règles et index Firestore du dépôt avant d’utiliser les parcours. La création de certains index peut prendre quelques minutes.
 
 **Avant d’appliquer les nouvelles règles à une base déjà utilisée**, migrer les créneaux réservés existants pour ajouter `reservationUid` et `appointmentId`, à partir du rendez-vous lié, et vérifier qu’il n’existe qu’un rendez-vous confirmé par créneau. Les nouvelles annulations exigent ce lien atomique; les anciennes réservations sans ces champs nécessitent une correction administrative contrôlée.
+
+Les tickets créés par l’ancien guichet ne sont pas automatiquement convertis en tickets soumis par le patient. Tester avec une nouvelle réservation et déployer les règles mises à jour avant d’utiliser le nouveau flux.
 
 À tester dans l’émulateur avant production : création de profil patient uniquement, élévation de rôle refusée côté client, réservation concurrente, annulation atomique, permissions de lecture des files, transitions de tickets et accès aux conversations/messages.
 

@@ -31,6 +31,16 @@ onMounted(async () => {
     } catch (error) {
       erreurLocale.value = error.message
     }
+  } else if (route.query.ticket && route.query.queue && authStore.profil?.role === 'MEDECIN') {
+    try {
+      conversationSelectionnee.value = await chatStore.ouvrirConversationTicket({
+        queueId: String(route.query.queue),
+        ticketId: String(route.query.ticket),
+        medecinId: userId,
+      })
+    } catch (error) {
+      erreurLocale.value = error.message
+    }
   } else if (route.query.conversation) {
     conversationSelectionnee.value = String(route.query.conversation)
   }
@@ -93,7 +103,7 @@ function partenaire(conversation) {
       </aside>
 
       <section class="chat-panel" aria-label="Messages">
-        <header v-if="conversationActive" class="chat-header"><span class="icon-mark"><MessageCircle :size="19" /></span><div><b>{{ partenaire(conversationActive) }}</b><p class="muted">Échange privé</p></div></header>
+        <header v-if="conversationActive" class="chat-header"><span class="icon-mark"><MessageCircle :size="19" /></span><div><b>{{ partenaire(conversationActive) }}</b><p class="muted">Échange privé<span v-if="conversationActive.ticketCode"> · Ticket {{ conversationActive.ticketCode }}</span></p></div></header>
         <div v-if="conversationActive" class="messages" aria-live="polite">
           <p v-if="!chatStore.messages.length" class="empty-text">Envoyez le premier message.</p>
           <article v-for="message in chatStore.messages" :key="message.id" class="message-bubble" :class="{ mine: message.expediteurId === authStore.firebaseUser?.uid }">

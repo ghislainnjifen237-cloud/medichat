@@ -2,7 +2,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import {
-  attribuerTicket,
   changerStatutTicket,
   observerQueue,
   observerTickets,
@@ -35,19 +34,6 @@ export const useQueueStore = defineStore('queue', () => {
     )
   }
 
-  async function attribuer(payload) {
-    chargement.value = true
-    erreur.value = ''
-    try {
-      return await attribuerTicket(payload)
-    } catch (error) {
-      erreur.value = error.message
-      throw error
-    } finally {
-      chargement.value = false
-    }
-  }
-
   async function changerStatut(payload) {
     erreur.value = ''
     try {
@@ -71,7 +57,6 @@ export const useQueueStore = defineStore('queue', () => {
     chargement,
     erreur,
     observer,
-    attribuer,
     changerStatut,
     nettoyerListeners,
   }

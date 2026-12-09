@@ -5,6 +5,7 @@ import {
   envoyerMessage,
   marquerMessagesCommeLus,
   ouvrirConversation as ouvrirConversationService,
+  ouvrirConversationTicket as ouvrirConversationTicketService,
   observerConversations,
   observerMessages,
 } from '../services/messagerieService.js'
@@ -54,6 +55,16 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function ouvrirConversationTicket(payload) {
+    erreur.value = ''
+    try {
+      return await ouvrirConversationTicketService(payload)
+    } catch (error) {
+      erreur.value = error.message
+      throw error
+    }
+  }
+
   async function marquerLu(conversationId, userId) {
     try {
       return await marquerMessagesCommeLus(conversationId, userId)
@@ -86,6 +97,7 @@ export const useChatStore = defineStore('chat', () => {
     observerConversation,
     envoyer,
     ouvrirConversation,
+    ouvrirConversationTicket,
     marquerLu,
     nettoyerMessages,
     nettoyerConversations,

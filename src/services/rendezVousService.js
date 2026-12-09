@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore'
 import { auth, db } from '../config/firebase.js'
 import { StatutCreneau, StatutRendezVous } from '../constants/enums.js'
+import { dateLocaleISO } from '../utils/dates.js'
 
 /**
  * Réserve un créneau de manière atomique.
@@ -26,9 +27,39 @@ export async function reserverCreneauAtomique({
   medecinId,
   creneauId,
   motif,
+  informationsMedicales,
 }) {
+  if (!Number.isInteger(informationsMedicales?.age) || informationsMedicales.age < 0 || informationsMedicales.age > 120) {
+    throw new Error('Indiquez un âge valide entre 0 et 120 ans.')
+  }
+  if (!informationsMedicales?.symptomes?.trim() || informationsMedicales.symptomes.trim().length > 2000) {
+    throw new Error('Décrivez vos symptômes (2 000 caractères maximum).')
+  }
+  const poids = informationsMedicales.poidsKg === '' || informationsMedicales.poidsKg == null
+    ? null
+    : Number(informationsMedicales.poidsKg)
+  if (poids !== null && (!Number.isFinite(poids) || poids < 1 || poids > 400)) {
+    throw new Error('Le poids doit être compris entre 1 et 400 kg.')
+  }
+
+  const formulaire = {
+    age: informationsMedicales.age,
+    poidsKg: poids,
+    symptomes: informationsMedicales.symptomes.trim(),
+    depuisQuand: informationsMedicales.depuisQuand?.trim() ?? '',
+    allergies: informationsMedicales.allergies?.trim() ?? '',
+    traitements: informationsMedicales.traitements?.trim() ?? '',
+    antecedents: informationsMedicales.antecedents?.trim() ?? '',
+  }
+  for (const [champ, valeur] of Object.entries(formulaire)) {
+    if (typeof valeur === 'string' && valeur.length > 1000) {
+      throw new Error(`Le champ ${champ} ne peut pas dépasser 1 000 caractères.`)
+    }
+  }
+
   const creneauRef = doc(db, 'creneaux', creneauId)
   const appointmentRef = doc(collection(db, 'appointments'))
+  const dossierInitialRef = doc(db, 'appointments', appointmentRef.id, 'intake', 'initial')
 
   return runTransaction(db, async (transaction) => {
     const creneauSnapshot = await transaction.get(creneauRef)
@@ -47,7 +78,15 @@ export async function reserverCreneauAtomique({
       throw new Error('Ce créneau n’est plus disponible.')
     }
 
-    // Réservation exclusive et création du rendez-vous dans la même transaction.
+    const dateService = dateLocaleISO(creneau.dateHeureDebut.toDate())
+    const queueId = `${dateService}_${medecinId}`
+    const queueRef = doc(db, 'queues', queueId)
+    const ticketRef = doc(db, 'queues', queueId, 'tickets', appointmentRef.id)
+    const queueSnapshot = await transaction.get(queueRef)
+    const numero = (queueSnapshot.exists() ? queueSnapshot.data().dernierNumeroAttribue ?? 0 : 0) + 1
+    const codeTicket = `T-${String(numero).padStart(3, '0')}`
+
+    // Soumet le ticket à l'institution dans la même transaction que la réservation.
     transaction.update(creneauRef, {
       statut: StatutCreneau.RESERVE,
       reservationUid: patientId,
@@ -59,12 +98,37 @@ export async function reserverCreneauAtomique({
       creneauId,
       motif,
       statut: StatutRendezVous.CONFIRME,
-      ticketCode: null,
+      ticketCode: codeTicket,
+      queueId,
+      createdAt: serverTimestamp(),
+    })
+    transaction.set(dossierInitialRef, {
+      ...formulaire,
+      createdAt: serverTimestamp(),
+    })
+    const donneesQueue = {
+      medecinId,
+      dateService,
+      dernierNumeroAttribue: numero,
+      ticketActuel: queueSnapshot.exists() ? queueSnapshot.data().ticketActuel ?? null : null,
+      dernierTicketId: appointmentRef.id,
+    }
+    if (queueSnapshot.exists()) transaction.update(queueRef, donneesQueue)
+    else transaction.set(queueRef, donneesQueue)
+    transaction.set(ticketRef, {
+      code: codeTicket,
+      patientId,
+      appointmentId: appointmentRef.id,
+      medecinId,
+      statut: 'EN_ATTENTE',
       createdAt: serverTimestamp(),
     })
 
     return {
       appointmentId: appointmentRef.id,
+      ticketId: ticketRef.id,
+      ticketCode: codeTicket,
+      queueId,
       creneauId,
       medecinId,
       patientId,
@@ -92,10 +156,6 @@ export async function annulerRendezVousAtomique(appointmentId) {
     if (appointment.statut !== StatutRendezVous.CONFIRME) {
       throw new Error('Seul un rendez-vous confirmé peut être annulé.')
     }
-    if (appointment.ticketCode) {
-      throw new Error('Un rendez-vous avec ticket attribué ne peut plus être annulé en ligne.')
-    }
-
     const creneauRef = doc(db, 'creneaux', appointment.creneauId)
     const creneauSnapshot = await transaction.get(creneauRef)
     if (!creneauSnapshot.exists() || creneauSnapshot.data().appointmentId !== appointmentId) {
@@ -105,7 +165,16 @@ export async function annulerRendezVousAtomique(appointmentId) {
       throw new Error('Un rendez-vous commencé ou passé ne peut plus être annulé en ligne.')
     }
 
+    const ticketRef = appointment.ticketCode && appointment.queueId
+      ? doc(db, 'queues', appointment.queueId, 'tickets', appointmentId)
+      : null
+    const ticketSnapshot = ticketRef ? await transaction.get(ticketRef) : null
+    if (ticketRef && (!ticketSnapshot?.exists() || !['EN_ATTENTE', 'VALIDE'].includes(ticketSnapshot.data().statut))) {
+      throw new Error('Le ticket a déjà été pris en charge et ne peut plus être annulé en ligne.')
+    }
+
     transaction.update(appointmentRef, { statut: StatutRendezVous.ANNULE })
+    if (ticketRef) transaction.update(ticketRef, { statut: 'ANNULE', updatedAt: serverTimestamp() })
     transaction.update(creneauRef, {
       statut: StatutCreneau.DISPONIBLE,
       reservationUid: deleteField(),
@@ -205,30 +274,75 @@ export function observerRendezVous({ patientId, medecinId, callback, onError }) 
 
   const requete = query(collection(db, 'appointments'), where(champ, '==', identifiant))
   let versionSnapshot = 0
+  let documentsActuels = []
+  const ticketsEcoutes = new Map()
+  const statutsTickets = new Map()
 
-  return onSnapshot(
+  async function publierRendezVous() {
+    const versionCourante = ++versionSnapshot
+    try {
+      const rendezVous = await Promise.all(documentsActuels.map(async (item) => {
+        const donnees = { id: item.id, ...item.data() }
+        const lectures = [getDoc(doc(db, 'creneaux', donnees.creneauId))]
+        if (medecinId) {
+          lectures.push(getDoc(doc(db, 'users', donnees.patientId)))
+          lectures.push(getDoc(doc(db, 'appointments', donnees.id, 'intake', 'initial')))
+        }
+        const [creneau, patient, intake] = await Promise.all(lectures)
+        return {
+          ...donnees,
+          dateHeureDebut: creneau.exists() ? creneau.data().dateHeureDebut : null,
+          patientNom: patient?.exists()
+            ? `${patient.data().prenom ?? ''} ${patient.data().nom ?? ''}`.trim()
+            : '',
+          preconsultation: intake?.exists() ? intake.data() : null,
+          ticketStatut: !medecinId ? statutsTickets.get(donnees.id) ?? null : null,
+        }
+      }))
+      if (versionCourante === versionSnapshot) callback(rendezVous)
+    } catch (error) {
+      if (versionCourante === versionSnapshot) onError?.(error)
+    }
+  }
+
+  const unsubscribeRendezVous = onSnapshot(
     requete,
-    async (snapshot) => {
-      const versionCourante = ++versionSnapshot
-      try {
-        const rendezVous = await Promise.all(snapshot.docs.map(async (item) => {
-          const donnees = { id: item.id, ...item.data() }
-          const lectures = [getDoc(doc(db, 'creneaux', donnees.creneauId))]
-          if (medecinId) lectures.push(getDoc(doc(db, 'users', donnees.patientId)))
-          const [creneau, patient] = await Promise.all(lectures)
-          return {
-            ...donnees,
-            dateHeureDebut: creneau.exists() ? creneau.data().dateHeureDebut : null,
-            patientNom: patient?.exists()
-              ? `${patient.data().prenom ?? ''} ${patient.data().nom ?? ''}`.trim()
-              : '',
+    (snapshot) => {
+      documentsActuels = snapshot.docs
+      if (!medecinId) {
+        const idsTicketsActuels = new Set(snapshot.docs
+          .filter((item) => item.data().queueId && item.data().ticketCode)
+          .map((item) => item.id))
+
+        for (const [appointmentId, unsubscribe] of ticketsEcoutes) {
+          if (!idsTicketsActuels.has(appointmentId)) {
+            unsubscribe()
+            ticketsEcoutes.delete(appointmentId)
+            statutsTickets.delete(appointmentId)
           }
-        }))
-        if (versionCourante === versionSnapshot) callback(rendezVous)
-      } catch (error) {
-        if (versionCourante === versionSnapshot) onError?.(error)
+        }
+
+        for (const item of snapshot.docs) {
+          const rendezVous = item.data()
+          if (!rendezVous.queueId || !rendezVous.ticketCode || ticketsEcoutes.has(item.id)) continue
+          const ticketRef = doc(db, 'queues', rendezVous.queueId, 'tickets', item.id)
+          const unsubscribeTicket = onSnapshot(ticketRef, (ticketSnapshot) => {
+            statutsTickets.set(item.id, ticketSnapshot.exists() ? ticketSnapshot.data().statut : null)
+            publierRendezVous()
+          }, onError)
+          ticketsEcoutes.set(item.id, unsubscribeTicket)
+        }
       }
+      publierRendezVous()
     },
     onError,
   )
+
+  return () => {
+    unsubscribeRendezVous()
+    for (const unsubscribe of ticketsEcoutes.values()) unsubscribe()
+    ticketsEcoutes.clear()
+    statutsTickets.clear()
+    documentsActuels = []
+  }
 }

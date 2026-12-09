@@ -23,7 +23,7 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
-  await authStore.initialiserSession()
+  await authStore.attendreSession()
 
   if (to.name === 'login' && authStore.firebaseUser) {
     const accueil = {
@@ -46,7 +46,7 @@ router.beforeEach(async (to) => {
   if (to.meta.roles?.length) {
     const role = authStore.profil?.role
     if (!role || !to.meta.roles.includes(role)) {
-      return { name: 'forbidden' }
+      return { name: 'forbidden', query: { page: to.path } }
     }
   }
 

@@ -13,6 +13,7 @@ const motDePasse = ref('')
 async function soumettre() {
   try {
     await authStore.connecter(email.value, motDePasse.value)
+    await authStore.attendreSession()
     const destination = { PATIENT: '/patient', MEDECIN: '/medecin', SECRETAIRE: '/secretaire', ADMIN: '/admin' }[authStore.profil?.role]
     const redirect = typeof route.query.redirect === 'string'
       && route.query.redirect.startsWith('/')
@@ -21,7 +22,7 @@ async function soumettre() {
       : null
     router.push(redirect || destination || '/connexion')
   } catch (error) {
-    console.error(error)
+    // L'erreur de connexion est affichée par le store dans le formulaire.
   }
 }
 </script>

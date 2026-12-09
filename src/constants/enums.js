@@ -23,17 +23,21 @@ export const StatutRendezVous = Object.freeze({
 
 export const StatutTicket = Object.freeze({
   EN_ATTENTE: 'EN_ATTENTE',
+  VALIDE: 'VALIDE',
   APPELE: 'APPELE',
   EN_CONSULTATION: 'EN_CONSULTATION',
   TERMINE: 'TERMINE',
   ABSENT: 'ABSENT',
+  ANNULE: 'ANNULE',
 })
 
 // Liste des transitions autorisées pour sécuriser les changements d'état côté services.
 export const TransitionsTicket = Object.freeze({
-  [StatutTicket.EN_ATTENTE]: [StatutTicket.APPELE],
+  [StatutTicket.EN_ATTENTE]: [StatutTicket.VALIDE, StatutTicket.APPELE, StatutTicket.ANNULE],
+  [StatutTicket.VALIDE]: [StatutTicket.APPELE],
   [StatutTicket.APPELE]: [StatutTicket.EN_CONSULTATION, StatutTicket.ABSENT],
   [StatutTicket.EN_CONSULTATION]: [StatutTicket.TERMINE],
   [StatutTicket.TERMINE]: [],
   [StatutTicket.ABSENT]: [],
+  [StatutTicket.ANNULE]: [],
 })

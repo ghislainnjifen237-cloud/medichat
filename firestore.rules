@@ -21,11 +21,69 @@ service cloud.firestore {
         || roleUtilisateur() == 'MEDECIN';
     }
 
+    function estSecretaire() {
+      return roleUtilisateur() == 'SECRETAIRE';
+    }
+
     function estPairePatientMedecin(participants) {
       let rolePremier = get(/databases/$(database)/documents/users/$(participants[0])).data.role;
       let roleSecond = get(/databases/$(database)/documents/users/$(participants[1])).data.role;
       return (rolePremier == 'PATIENT' && roleSecond == 'MEDECIN')
         || (rolePremier == 'MEDECIN' && roleSecond == 'PATIENT');
+    }
+
+    function dossierPreconsultationValide(donnees) {
+      return donnees.keys().hasOnly([
+          'age', 'poidsKg', 'symptomes', 'depuisQuand', 'allergies',
+          'traitements', 'antecedents', 'createdAt'
+        ])
+        && donnees.keys().hasAll([
+          'age', 'poidsKg', 'symptomes', 'depuisQuand', 'allergies',
+          'traitements', 'antecedents', 'createdAt'
+        ])
+        && donnees.age is int
+        && donnees.age >= 0
+        && donnees.age <= 120
+        && (donnees.poidsKg == null || (donnees.poidsKg is number && donnees.poidsKg >= 1 && donnees.poidsKg <= 400))
+        && donnees.symptomes is string
+        && donnees.symptomes.size() > 0
+        && donnees.symptomes.size() <= 2000
+        && donnees.depuisQuand is string
+        && donnees.depuisQuand.size() <= 1000
+        && donnees.allergies is string
+        && donnees.allergies.size() <= 1000
+        && donnees.traitements is string
+        && donnees.traitements.size() <= 1000
+        && donnees.antecedents is string
+        && donnees.antecedents.size() <= 1000
+        && donnees.createdAt == request.time;
+    }
+
+    function rendezVousParent(appointmentId) {
+      return get(/databases/$(database)/documents/appointments/$(appointmentId)).data;
+    }
+
+    function transitionTicketValide(ancien, nouveau) {
+      return (ancien == 'EN_ATTENTE' && nouveau in ['VALIDE', 'APPELE'])
+        || (ancien == 'EN_ATTENTE' && nouveau == 'ANNULE')
+        || (ancien == 'VALIDE' && nouveau in ['APPELE', 'ANNULE'])
+        || (ancien == 'APPELE' && nouveau in ['EN_CONSULTATION', 'ABSENT'])
+        || (ancien == 'EN_CONSULTATION' && nouveau == 'TERMINE');
+    }
+
+    function conversationTicketValide(conversationId, donnees) {
+      return 'ticketId' in donnees
+        && 'queueId' in donnees
+        && exists(/databases/$(database)/documents/queues/$(donnees.queueId))
+        && exists(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId))
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)).data.medecinId == request.auth.uid
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.medecinId == request.auth.uid
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.patientId in donnees.participants
+        && get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.statut in ['VALIDE', 'APPELE', 'EN_CONSULTATION']
+        && donnees.participants.hasAll([
+          request.auth.uid,
+          get(/databases/$(database)/documents/queues/$(donnees.queueId)/tickets/$(donnees.ticketId)).data.patientId
+        ]);
     }
 
     match /users/{userId} {
@@ -91,37 +149,60 @@ service cloud.firestore {
         && roleUtilisateur() == 'PATIENT'
         && request.resource.data.patientId == request.auth.uid
         && request.resource.data.statut == 'CONFIRME'
-        && request.resource.data.ticketCode == null
-        && request.resource.data.keys().hasOnly(['patientId', 'medecinId', 'creneauId', 'motif', 'statut', 'ticketCode', 'createdAt'])
-        && request.resource.data.keys().hasAll(['patientId', 'medecinId', 'creneauId', 'motif', 'statut', 'ticketCode', 'createdAt'])
+        && request.resource.data.ticketCode is string
+        && request.resource.data.queueId is string
+        && request.resource.data.keys().hasOnly(['patientId', 'medecinId', 'creneauId', 'motif', 'statut', 'ticketCode', 'queueId', 'createdAt'])
+        && request.resource.data.keys().hasAll(['patientId', 'medecinId', 'creneauId', 'motif', 'statut', 'ticketCode', 'queueId', 'createdAt'])
         && exists(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId))
         && get(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.medecinId == request.resource.data.medecinId
         && get(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.statut == 'DISPONIBLE'
         && get(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.dateHeureDebut > request.time
         && getAfter(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.statut == 'RESERVE'
         && getAfter(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.reservationUid == request.auth.uid
-        && getAfter(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.appointmentId == appointmentId;
+        && getAfter(/databases/$(database)/documents/creneaux/$(request.resource.data.creneauId)).data.appointmentId == appointmentId
+        && existsAfter(/databases/$(database)/documents/queues/$(request.resource.data.queueId))
+        && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.queueId)).data.medecinId == request.resource.data.medecinId
+        && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.queueId)).data.dernierTicketId == appointmentId
+        && existsAfter(/databases/$(database)/documents/queues/$(request.resource.data.queueId)/tickets/$(appointmentId))
+        && getAfter(/databases/$(database)/documents/queues/$(request.resource.data.queueId)/tickets/$(appointmentId)).data.code == request.resource.data.ticketCode
+        && existsAfter(/databases/$(database)/documents/appointments/$(appointmentId)/intake/initial)
+        && dossierPreconsultationValide(getAfter(/databases/$(database)/documents/appointments/$(appointmentId)/intake/initial).data);
 
       allow update: if estAuthentifie() && (
         (resource.data.patientId == request.auth.uid
           && resource.data.statut == 'CONFIRME'
-          && resource.data.ticketCode == null
           && request.resource.data.statut == 'ANNULE'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut'])
           && getAfter(/databases/$(database)/documents/creneaux/$(resource.data.creneauId)).data.statut == 'DISPONIBLE'
           && get(/databases/$(database)/documents/creneaux/$(resource.data.creneauId)).data.dateHeureDebut > request.time
-          && !('appointmentId' in getAfter(/databases/$(database)/documents/creneaux/$(resource.data.creneauId)).data))
+          && !('appointmentId' in getAfter(/databases/$(database)/documents/creneaux/$(resource.data.creneauId)).data)
+          && (resource.data.ticketCode == null
+            || getAfter(/databases/$(database)/documents/queues/$(resource.data.queueId)/tickets/$(appointmentId)).data.statut == 'ANNULE'))
         || (resource.data.medecinId == request.auth.uid
           && resource.data.statut == 'CONFIRME'
           && request.resource.data.statut in ['HONORE', 'ABSENT']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut']))
-        || (estPersonnel()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketCode']))
-        || (estAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut', 'ticketCode']))
+        || ((roleUtilisateur() == 'SECRETAIRE' || estAdmin())
+          && resource.data.statut == 'CONFIRME'
+          && request.resource.data.statut in ['HONORE', 'ABSENT']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut']))
       );
 
       allow delete: if estAdmin();
+
+      match /intake/{dossierId} {
+        allow read: if estAuthentifie()
+          && (request.auth.uid == rendezVousParent(appointmentId).patientId
+            || request.auth.uid == rendezVousParent(appointmentId).medecinId);
+
+        allow create: if estAuthentifie()
+          && dossierId == 'initial'
+          && request.auth.uid == getAfter(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId
+          && getAfter(/databases/$(database)/documents/appointments/$(appointmentId)).data.statut == 'CONFIRME'
+          && dossierPreconsultationValide(request.resource.data);
+
+        allow update, delete: if false;
+      }
     }
 
     match /queues/{queueId} {
@@ -130,31 +211,66 @@ service cloud.firestore {
           || estAdmin()
           || resource.data.medecinId == request.auth.uid
           || roleUtilisateur() == 'SECRETAIRE');
-      allow create: if estPersonnel()
-        && request.resource.data.keys().hasOnly(['medecinId', 'dateService', 'dernierNumeroAttribue', 'ticketActuel'])
-        && request.resource.data.dernierNumeroAttribue == 1;
-      allow update: if estPersonnel()
-        && request.resource.data.medecinId == resource.data.medecinId
-        && request.resource.data.dateService == resource.data.dateService
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dernierNumeroAttribue', 'ticketActuel']);
+      allow create: if estAuthentifie()
+        && roleUtilisateur() == 'PATIENT'
+        && request.resource.data.keys().hasOnly(['medecinId', 'dateService', 'dernierNumeroAttribue', 'ticketActuel', 'dernierTicketId'])
+        && request.resource.data.dernierNumeroAttribue == 1
+        && request.resource.data.ticketActuel == null
+        && existsAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId))
+        && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.patientId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.queueId == queueId
+        && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.medecinId == request.resource.data.medecinId;
+      allow update: if (
+          estAuthentifie()
+          && roleUtilisateur() == 'PATIENT'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dernierNumeroAttribue', 'dernierTicketId'])
+          && request.resource.data.dernierNumeroAttribue == resource.data.dernierNumeroAttribue + 1
+          && existsAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId))
+          && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.patientId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.queueId == queueId
+          && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.dernierTicketId)).data.medecinId == resource.data.medecinId
+        ) || (
+          (estAdmin()
+            || estSecretaire()
+            || (roleUtilisateur() == 'MEDECIN'
+              && resource.data.medecinId == request.auth.uid))
+          && request.resource.data.medecinId == resource.data.medecinId
+          && request.resource.data.dateService == resource.data.dateService
+          && request.resource.data.dernierNumeroAttribue == resource.data.dernierNumeroAttribue
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketActuel'])
+        );
       allow delete: if estAdmin();
 
       match /tickets/{ticketId} {
         allow read: if estPersonnel()
           && (!exists(/databases/$(database)/documents/queues/$(queueId))
             || estAdmin()
-            || roleUtilisateur() == 'SECRETAIRE'
-            || get(/databases/$(database)/documents/queues/$(queueId)).data.medecinId == request.auth.uid);
-        allow create: if estPersonnel()
+            || estSecretaire()
+            || get(/databases/$(database)/documents/queues/$(queueId)).data.medecinId == request.auth.uid)
+          || (estAuthentifie() && request.auth.uid == resource.data.patientId);
+        allow create: if estAuthentifie()
+          && roleUtilisateur() == 'PATIENT'
+          && ticketId == request.resource.data.appointmentId
+          && ticketId == getAfter(/databases/$(database)/documents/queues/$(queueId)).data.dernierTicketId
           && request.resource.data.medecinId == getAfter(/databases/$(database)/documents/queues/$(queueId)).data.medecinId
+          && request.resource.data.patientId == request.auth.uid
           && request.resource.data.statut == 'EN_ATTENTE'
-          && request.resource.data.patientId is string
           && request.resource.data.keys().hasOnly(['code', 'patientId', 'appointmentId', 'medecinId', 'statut', 'createdAt'])
-          && request.resource.data.keys().hasAll(['code', 'patientId', 'appointmentId', 'medecinId', 'statut', 'createdAt']);
-        allow update: if (estAdmin()
+          && request.resource.data.keys().hasAll(['code', 'patientId', 'appointmentId', 'medecinId', 'statut', 'createdAt'])
+          && getAfter(/databases/$(database)/documents/appointments/$(ticketId)).data.patientId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/appointments/$(ticketId)).data.queueId == queueId
+          && getAfter(/databases/$(database)/documents/appointments/$(ticketId)).data.ticketCode == request.resource.data.code;
+        allow update: if ((estAdmin()
             || (roleUtilisateur() == 'MEDECIN'
-              && get(/databases/$(database)/documents/queues/$(queueId)).data.medecinId == request.auth.uid))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut', 'updatedAt']);
+              && get(/databases/$(database)/documents/queues/$(queueId)).data.medecinId == request.auth.uid)
+            || estSecretaire())
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut', 'updatedAt'])
+          && transitionTicketValide(resource.data.statut, request.resource.data.statut)
+          || (estAuthentifie()
+            && request.auth.uid == resource.data.patientId
+            && resource.data.statut in ['EN_ATTENTE', 'VALIDE']
+            && request.resource.data.statut == 'ANNULE'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut', 'updatedAt']));
         allow delete: if estAdmin();
       }
     }
@@ -170,7 +286,9 @@ service cloud.firestore {
         && request.resource.data.participants.size() == 2
         && request.auth.uid in request.resource.data.participants
         && estPairePatientMedecin(request.resource.data.participants)
-        && request.resource.data.keys().hasOnly(['participants', 'rendezVousId', 'dernierMessage', 'dateDernierMessage'])
+        && request.resource.data.keys().hasOnly(['participants', 'rendezVousId', 'dernierMessage', 'dateDernierMessage', 'ticketId', 'ticketCode', 'queueId'])
+        && ((!('ticketId' in request.resource.data) && !('queueId' in request.resource.data) && !('ticketCode' in request.resource.data))
+          || conversationTicketValide(conversationId, request.resource.data))
         && (roleUtilisateur() == 'PATIENT' || roleUtilisateur() == 'MEDECIN');
 
       allow update: if estAuthentifie()

@@ -54,6 +54,8 @@ export const useRdvStore = defineStore('rdv', () => {
 
   function observer({ patientId, medecinId }) {
     nettoyerListener()
+    rendezVous.value = []
+    erreur.value = ''
     unsubscribeRdv = observerRendezVous({
       patientId,
       medecinId,
@@ -67,6 +69,7 @@ export const useRdvStore = defineStore('rdv', () => {
       unsubscribeRdv()
       unsubscribeRdv = null
     }
+    rendezVous.value = []
   }
 
   return {

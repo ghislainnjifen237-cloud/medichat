@@ -39,6 +39,58 @@ export async function ouvrirConversation({ userId, medecinId, rendezVousId = nul
   return conversationId
 }
 
+/** Crée ou récupère la discussion privée associée à un ticket de la file du médecin. */
+export async function ouvrirConversationTicket({ queueId, ticketId, medecinId }) {
+  if (!queueId || !ticketId || !medecinId) {
+    throw new Error('La file, le ticket et le médecin sont requis pour ouvrir cette discussion.')
+  }
+
+  const queueRef = doc(db, 'queues', queueId)
+  const ticketRef = doc(db, 'queues', queueId, 'tickets', ticketId)
+  const conversationId = `ticket_${queueId}_${ticketId}`
+  const conversationRef = doc(db, 'conversations', conversationId)
+
+  return runTransaction(db, async (transaction) => {
+    const queueSnapshot = await transaction.get(queueRef)
+    const ticketSnapshot = await transaction.get(ticketRef)
+    const conversationSnapshot = await transaction.get(conversationRef)
+
+    if (!queueSnapshot.exists() || !ticketSnapshot.exists()) {
+      throw new Error('La file ou le ticket demandé n’existe plus.')
+    }
+    if (queueSnapshot.data().medecinId !== medecinId) {
+      throw new Error('Ce ticket n’appartient pas à votre file.')
+    }
+    const ticket = ticketSnapshot.data()
+    if (!ticket.patientId || ticket.medecinId !== medecinId) {
+      throw new Error('Ce ticket ne possède pas de patient ou de médecin valide.')
+    }
+
+    const participants = [ticket.patientId, medecinId].sort()
+    if (conversationSnapshot.exists()) {
+      const existante = conversationSnapshot.data()
+      if (existante.ticketId !== ticketId || existante.queueId !== queueId
+        || existante.ticketCode !== ticket.code
+        || existante.participants?.length !== 2
+        || participants.some((participant) => !existante.participants?.includes(participant))) {
+        throw new Error('La discussion existante ne correspond pas à ce ticket.')
+      }
+      return conversationId
+    }
+
+    transaction.set(conversationRef, {
+      participants,
+      ticketId,
+      ticketCode: ticket.code,
+      queueId,
+      rendezVousId: ticket.appointmentId ?? null,
+      dernierMessage: '',
+      dateDernierMessage: serverTimestamp(),
+    })
+    return conversationId
+  })
+}
+
 /**
  * Envoie un message puis met à jour le résumé de la conversation parente.
  * Une seule opération batch garantit la cohérence des deux écritures.
